@@ -53,8 +53,6 @@ The main objective of FixIt is to simplify campus maintenance management, improv
 - Search maintenance requests.
 - Filter requests based on available categories, priorities, and statuses.
 
-> Update this feature list to include only functionality that is implemented in the final application.
-
 ## 3. Technologies Used
 
 ### Frontend
