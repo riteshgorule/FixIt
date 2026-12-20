@@ -1,48 +1,101 @@
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Clock, Layers } from 'lucide-react';
 import { CATEGORIES, PRIORITIES, STATUSES } from '../data/mockData';
 import { useFixIt } from '../context/FixItContext';
+import { getErrorMessage } from '../services/api';
+import { fetchStaffDashboardStats, fetchUserDashboardStats } from '../services/statsService';
 import { Card } from '../components/ui/Card';
 import { StatusBadge } from '../components/ui/Badge';
 
 export function StatisticsPage() {
   const navigate = useNavigate();
-  const { requests } = useFixIt();
+  const { currentUser } = useFixIt();
+  const [stats, setStats] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  const total = requests.length;
-  const pendingCount = requests.filter((r) => r.status === 'Pending').length;
-  const activeCount = requests.filter(
-    (r) => r.status === 'Assigned' || r.status === 'In Progress'
-  ).length;
-  const resolvedCount = requests.filter((r) => r.status === 'Resolved').length;
-  const urgentOpenCount = requests.filter(
-    (r) => r.priority === 'Urgent' && r.status !== 'Resolved'
-  ).length;
+  const isStaff = currentUser?.role === 'staff';
+
+  useEffect(() => {
+    let active = true;
+    const loader = isStaff ? fetchStaffDashboardStats : fetchUserDashboardStats;
+    loader()
+      .then((data) => {
+        if (active) {
+          setStats(data);
+          setError('');
+        }
+      })
+      .catch((err) => {
+        if (active) setError(getErrorMessage(err, 'Failed to load dashboard statistics.'));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isStaff]);
+
+  if (loading) {
+    return (
+      <Card title="Dashboard statistics">
+        <p style={{ margin: 0, color: 'var(--ink-secondary)' }}>Loading statistics...</p>
+      </Card>
+    );
+  }
+
+  if (error) {
+    return (
+      <Card title="Dashboard statistics">
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: 'var(--radius-sm)',
+            background: 'var(--priority-urgent-bg)',
+            color: 'var(--priority-urgent-ink)',
+            fontSize: 13,
+          }}
+        >
+          {error}
+        </div>
+      </Card>
+    );
+  }
+
+  const total = stats?.total || 0;
+  const statusMap = stats?.statusCounts || {};
+  const categoryMap = stats?.categoryCounts || {};
+  const priorityMap = stats?.priorityCounts || {};
+  const recentActivity = stats?.recentRequests || [];
+
+  const pendingCount = statusMap.Pending || 0;
+  const activeCount = (statusMap.Assigned || 0) + (statusMap['In Progress'] || 0);
+  const resolvedCount = statusMap.Resolved || 0;
+  const urgentOpenCount = stats?.urgentOpenCount || 0;
 
   const statusCounts = STATUSES.map((status) => ({
     label: status,
-    count: requests.filter((r) => r.status === status).length,
+    count: statusMap[status] || 0,
   }));
 
   const categoryCounts = CATEGORIES.map((category) => ({
     label: category,
-    count: requests.filter((r) => r.category === category).length,
+    count: categoryMap[category] || 0,
   })).sort((a, b) => b.count - a.count);
 
   const priorityCounts = PRIORITIES.map((priority) => ({
     label: priority,
-    count: requests.filter((r) => r.priority === priority).length,
+    count: priorityMap[priority] || 0,
   }));
-
-  const recentActivity = [...requests]
-    .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
-    .slice(0, 5);
 
   const kpis = [
     {
-      label: 'Total requests',
+      label: isStaff ? 'Total requests' : 'My total requests',
       value: total,
-      note: 'All campus tickets',
+      note: isStaff ? `${stats?.unassignedCount || 0} unassigned` : 'All submitted tickets',
       icon: Layers,
       color: 'var(--ink-primary)',
     },
@@ -73,9 +126,13 @@ export function StatisticsPage() {
     <div>
       <div className="page-header">
         <div>
-          <h2 className="page-heading">Dashboard statistics</h2>
+          <h2 className="page-heading">
+            {isStaff ? 'Campus maintenance statistics' : 'My maintenance statistics'}
+          </h2>
           <p className="page-subtitle">
-            Overview of campus maintenance volume, category distribution, and recent activity.
+            {isStaff
+              ? 'Overview of campus maintenance volume, category distribution, and recent activity.'
+              : 'Summary of your reported issues, progress counts, and recent updates.'}
           </p>
         </div>
       </div>
@@ -212,51 +269,57 @@ export function StatisticsPage() {
         </Card>
 
         <Card title="Recent maintenance activity">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {recentActivity.map((req) => (
-              <div
-                key={req.id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 12,
-                  paddingBottom: 10,
-                  borderBottom: '1px solid var(--border-hairline)',
-                }}
-              >
-                <div style={{ minWidth: 0 }}>
-                  <div
-                    style={{
-                      fontWeight: 500,
-                      fontSize: 13,
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
-                    <span className="mono-id" style={{ marginRight: 6 }}>
-                      {req.id}
-                    </span>
-                    {req.title}
+          {recentActivity.length === 0 ? (
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-muted)' }}>
+              No recent activity yet.
+            </p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {recentActivity.map((req) => (
+                <div
+                  key={req._id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    paddingBottom: 10,
+                    borderBottom: '1px solid var(--border-hairline)',
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontWeight: 500,
+                        fontSize: 13,
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      <span className="mono-id" style={{ marginRight: 6 }}>
+                        {req.ticketId || req._id.slice(-6)}
+                      </span>
+                      {req.title}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                      {req.location} · {new Date(req.updatedAt).toLocaleDateString()}
+                    </div>
                   </div>
-                  <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                    {req.location} · {new Date(req.updatedAt).toLocaleDateString()}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                    <StatusBadge status={req.status} />
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => navigate(`/tracking/${req._id}`)}
+                    >
+                      View
+                    </button>
                   </div>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                  <StatusBadge status={req.status} />
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => navigate(`/tracking/${req.id}`)}
-                  >
-                    View
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </Card>
       </div>
     </div>

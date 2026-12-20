@@ -1,46 +1,44 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ClipboardList, Plus, Search } from 'lucide-react';
 import { CATEGORIES, PRIORITIES, STATUSES } from '../data/mockData';
 import { useFixIt } from '../context/FixItContext';
+import { getErrorMessage } from '../services/api';
 import { Card } from '../components/ui/Card';
 import { CategoryBadge, PriorityBadge, StatusBadge } from '../components/ui/Badge';
 import { EmptyState } from '../components/ui/EmptyState';
 
 export function RequestManagementPage() {
   const navigate = useNavigate();
-  const { requests, currentUser, staffMembers } = useFixIt();
+  const { requests, requestsLoading, currentUser, loadRequests } = useFixIt();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [priorityFilter, setPriorityFilter] = useState('All');
+  const [error, setError] = useState('');
 
   const isStaff = currentUser?.role === 'staff';
 
-  const visibleRequests = useMemo(() => {
-    const base = isStaff
-      ? requests
-      : requests.filter((r) => !currentUser || r.reporterId === currentUser.id);
+  useEffect(() => {
+    let active = true;
+    const params = {};
+    if (statusFilter !== 'All') params.status = statusFilter;
+    if (categoryFilter !== 'All') params.category = categoryFilter;
+    if (priorityFilter !== 'All') params.priority = priorityFilter;
+    if (search.trim()) params.search = search.trim();
 
-    return base.filter((req) => {
-      const q = search.trim().toLowerCase();
-      const matchesSearch =
-        !q ||
-        req.id.toLowerCase().includes(q) ||
-        req.title.toLowerCase().includes(q) ||
-        req.location.toLowerCase().includes(q) ||
-        req.reporterName.toLowerCase().includes(q);
-      const matchesStatus = statusFilter === 'All' || req.status === statusFilter;
-      const matchesCategory = categoryFilter === 'All' || req.category === categoryFilter;
-      const matchesPriority = priorityFilter === 'All' || req.priority === priorityFilter;
-      return matchesSearch && matchesStatus && matchesCategory && matchesPriority;
-    });
-  }, [requests, isStaff, currentUser, search, statusFilter, categoryFilter, priorityFilter]);
+    loadRequests(params)
+      .then(() => {
+        if (active) setError('');
+      })
+      .catch((err) => {
+        if (active) setError(getErrorMessage(err, 'Failed to load requests.'));
+      });
 
-  const getStaffName = (staffId) => {
-    const found = staffMembers.find((s) => s.id === staffId);
-    return found ? found.name : 'Unassigned';
-  };
+    return () => {
+      active = false;
+    };
+  }, [statusFilter, categoryFilter, priorityFilter, search, loadRequests]);
 
   return (
     <div>
@@ -60,6 +58,21 @@ export function RequestManagementPage() {
           Report an issue
         </button>
       </div>
+
+      {error && (
+        <div
+          style={{
+            marginBottom: 16,
+            padding: '10px 14px',
+            borderRadius: 'var(--radius-sm)',
+            background: 'var(--priority-urgent-bg)',
+            color: 'var(--priority-urgent-ink)',
+            fontSize: 13,
+          }}
+        >
+          {error}
+        </div>
+      )}
 
       <Card noPadding>
         <div
@@ -86,7 +99,7 @@ export function RequestManagementPage() {
             <input
               className="input"
               style={{ paddingLeft: 34 }}
-              placeholder="Search by ID, title, or location..."
+              placeholder="Search by ticket ID or title..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -138,7 +151,11 @@ export function RequestManagementPage() {
           </select>
         </div>
 
-        {visibleRequests.length === 0 ? (
+        {requestsLoading ? (
+          <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-secondary)' }}>
+            Loading maintenance requests...
+          </div>
+        ) : requests.length === 0 ? (
           <EmptyState
             icon={ClipboardList}
             title="No matching requests"
@@ -174,16 +191,16 @@ export function RequestManagementPage() {
                 </tr>
               </thead>
               <tbody>
-                {visibleRequests.map((req) => (
-                  <tr key={req.id}>
+                {requests.map((req) => (
+                  <tr key={req._id}>
                     <td>
-                      <span className="mono-id">{req.id}</span>
+                      <span className="mono-id">{req.ticketId || req._id.slice(-6)}</span>
                     </td>
                     <td>
                       <div style={{ fontWeight: 500, color: 'var(--ink-primary)' }}>{req.title}</div>
                       <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
                         {req.location}
-                        {isStaff ? ` · ${req.reporterName}` : ''}
+                        {isStaff && req.createdBy?.name ? ` · ${req.createdBy.name}` : ''}
                       </div>
                     </td>
                     <td>
@@ -196,7 +213,7 @@ export function RequestManagementPage() {
                       <StatusBadge status={req.status} />
                     </td>
                     <td style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
-                      {getStaffName(req.assignedTo)}
+                      {req.assignedTo?.name || 'Unassigned'}
                     </td>
                     <td style={{ fontSize: 12, color: 'var(--ink-muted)', whiteSpace: 'nowrap' }}>
                       {new Date(req.updatedAt).toLocaleDateString()}
@@ -205,7 +222,7 @@ export function RequestManagementPage() {
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
-                        onClick={() => navigate(`/tracking/${req.id}`)}
+                        onClick={() => navigate(`/tracking/${req._id}`)}
                       >
                         Track
                       </button>

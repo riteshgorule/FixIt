@@ -24,6 +24,8 @@
   --status-progress-ink: #6d28d9;
   --status-resolved-bg: #dcfce7;
   --status-resolved-ink: #15803d;
+  --status-rejected-bg: #f1f5f9;
+  --status-rejected-ink: #475569;
 
   --priority-low-bg: #f1f5f9;
   --priority-low-ink: #475569;

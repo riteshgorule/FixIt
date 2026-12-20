@@ -1,36 +1,104 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Check, MessageSquarePlus } from 'lucide-react';
 import { STATUSES } from '../data/mockData';
 import { useFixIt } from '../context/FixItContext';
+import { getErrorMessage } from '../services/api';
 import { Card } from '../components/ui/Card';
 import { CategoryBadge, PriorityBadge, StatusBadge } from '../components/ui/Badge';
 
 export function StatusTrackingPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { requests, staffMembers, currentUser, addComment } = useFixIt();
+  const { requests, currentUser, getRequestDetails, addComment } = useFixIt();
+  const [loadedRequest, setLoadedRequest] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
   const [comment, setComment] = useState('');
+  const [postingComment, setPostingComment] = useState(false);
 
-  const activeRequest =
-    requests.find((r) => r.id === id) || requests[0] || null;
+  const isStaff = currentUser?.role === 'staff';
+  const targetId = id || requests[0]?._id || '';
+  const activeRequest = targetId ? loadedRequest : null;
 
-  if (!activeRequest) {
+  useEffect(() => {
+    if (!targetId) return;
+
+    let active = true;
+    (async () => {
+      try {
+        if (active) setLoading(true);
+        const detail = await getRequestDetails(targetId);
+        if (active) {
+          setLoadedRequest(detail);
+          setError('');
+        }
+      } catch (err) {
+        if (active) setError(getErrorMessage(err, 'Unable to load request details.'));
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [targetId, getRequestDetails]);
+
+  if (loading && !activeRequest) {
     return (
       <Card title="Status tracking">
-        <p style={{ margin: 0, color: 'var(--ink-secondary)' }}>No requests available to track.</p>
+        <p style={{ margin: 0, color: 'var(--ink-secondary)' }}>Loading request details...</p>
       </Card>
     );
   }
 
-  const currentStageIndex = STATUSES.indexOf(activeRequest.status);
-  const assignedStaff = staffMembers.find((s) => s.id === activeRequest.assignedTo);
+  if (error && !activeRequest) {
+    return (
+      <Card title="Status tracking">
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: 'var(--radius-sm)',
+            background: 'var(--priority-urgent-bg)',
+            color: 'var(--priority-urgent-ink)',
+            fontSize: 13,
+          }}
+        >
+          {error}
+        </div>
+      </Card>
+    );
+  }
 
-  const handleAddComment = (e) => {
+  if (!activeRequest) {
+    return (
+      <Card title="Status tracking">
+        <p style={{ margin: 0, color: 'var(--ink-secondary)' }}>
+          No requests available to track yet. Submit an issue first.
+        </p>
+      </Card>
+    );
+  }
+
+  const pipelineStages = STATUSES.filter((s) => s !== 'Rejected');
+  const isRejected = activeRequest.status === 'Rejected';
+  const currentStageIndex = pipelineStages.indexOf(activeRequest.status);
+
+  const handleAddComment = async (e) => {
     e.preventDefault();
     if (!comment.trim()) return;
-    addComment(activeRequest.id, comment);
-    setComment('');
+    setPostingComment(true);
+    setError('');
+    try {
+      const updated = await addComment(activeRequest._id, comment);
+      setLoadedRequest(updated);
+      setComment('');
+    } catch (err) {
+      setError(getErrorMessage(err, 'Failed to post comment.'));
+    } finally {
+      setPostingComment(false);
+    }
   };
 
   return (
@@ -39,25 +107,42 @@ export function StatusTrackingPage() {
         <div>
           <h2 className="page-heading">Status tracking</h2>
           <p className="page-subtitle">
-            Follow step-by-step progress from Pending to Resolved and review timeline updates.
+            Follow step-by-step progress and review comments & activity history.
           </p>
         </div>
 
-        <div style={{ minWidth: 260 }}>
-          <select
-            className="select"
-            value={activeRequest.id}
-            onChange={(e) => navigate(`/tracking/${e.target.value}`)}
-            aria-label="Select request to track"
-          >
-            {requests.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.id} — {r.title.slice(0, 40)}
-              </option>
-            ))}
-          </select>
-        </div>
+        {requests.length > 0 && (
+          <div style={{ minWidth: 260 }}>
+            <select
+              className="select"
+              value={activeRequest._id}
+              onChange={(e) => navigate(`/tracking/${e.target.value}`)}
+              aria-label="Select request to track"
+            >
+              {requests.map((r) => (
+                <option key={r._id} value={r._id}>
+                  {r.ticketId || r._id.slice(-6)} — {r.title.slice(0, 40)}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
+
+      {error && (
+        <div
+          style={{
+            marginBottom: 16,
+            padding: '10px 14px',
+            borderRadius: 'var(--radius-sm)',
+            background: 'var(--priority-urgent-bg)',
+            color: 'var(--priority-urgent-ink)',
+            fontSize: 13,
+          }}
+        >
+          {error}
+        </div>
+      )}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
         <Card>
@@ -73,7 +158,7 @@ export function StatusTrackingPage() {
           >
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-                <span className="mono-id">{activeRequest.id}</span>
+                <span className="mono-id">{activeRequest.ticketId}</span>
                 <CategoryBadge category={activeRequest.category} />
                 <PriorityBadge priority={activeRequest.priority} />
               </div>
@@ -87,41 +172,41 @@ export function StatusTrackingPage() {
             <StatusBadge status={activeRequest.status} />
           </div>
 
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-              gap: 10,
-              padding: 16,
-              background: 'var(--bg-canvas)',
-              borderRadius: 'var(--radius-md)',
-              border: '1px solid var(--border-hairline)',
-              marginBottom: 16,
-            }}
-          >
-            {STATUSES.map((stage, idx) => {
-              const completed = idx <= currentStageIndex;
-              const isCurrent = idx === currentStageIndex;
-              return (
-                <div key={stage} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <div
-                    style={{
-                      width: 26,
-                      height: 26,
-                      borderRadius: '50%',
-                      display: 'grid',
-                      placeItems: 'center',
-                      fontSize: 12,
-                      fontWeight: 600,
-                      flexShrink: 0,
-                      background: completed ? 'var(--accent)' : 'var(--bg-surface)',
-                      color: completed ? '#ffffff' : 'var(--ink-muted)',
-                      border: completed ? 'none' : '1px solid var(--border-strong)',
-                    }}
-                  >
-                    {completed ? <Check size={14} /> : idx + 1}
-                  </div>
-                  <div>
+          {!isRejected && (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                gap: 10,
+                padding: 16,
+                background: 'var(--bg-canvas)',
+                borderRadius: 'var(--radius-md)',
+                border: '1px solid var(--border-hairline)',
+                marginBottom: 16,
+              }}
+            >
+              {pipelineStages.map((stage, idx) => {
+                const completed = idx <= currentStageIndex;
+                const isCurrent = idx === currentStageIndex;
+                return (
+                  <div key={stage} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <div
+                      style={{
+                        width: 26,
+                        height: 26,
+                        borderRadius: '50%',
+                        display: 'grid',
+                        placeItems: 'center',
+                        fontSize: 12,
+                        fontWeight: 600,
+                        flexShrink: 0,
+                        background: completed ? 'var(--accent)' : 'var(--bg-surface)',
+                        color: completed ? '#ffffff' : 'var(--ink-muted)',
+                        border: completed ? 'none' : '1px solid var(--border-strong)',
+                      }}
+                    >
+                      {completed ? <Check size={14} /> : idx + 1}
+                    </div>
                     <div
                       style={{
                         fontSize: 13,
@@ -132,10 +217,10 @@ export function StatusTrackingPage() {
                       {stage}
                     </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
 
           <div
             style={{
@@ -150,11 +235,11 @@ export function StatusTrackingPage() {
               <strong>Location:</strong> {activeRequest.location}
             </div>
             <div>
-              <strong>Reported by:</strong> {activeRequest.reporterName} ({activeRequest.reporterRole})
+              <strong>Reported by:</strong> {activeRequest.createdBy?.name || 'Campus User'}
             </div>
             <div>
               <strong>Assigned technician:</strong>{' '}
-              {assignedStaff ? `${assignedStaff.name} (${assignedStaff.role})` : 'Pending assignment'}
+              {activeRequest.assignedTo?.name || 'Pending assignment'}
             </div>
           </div>
 
@@ -174,74 +259,124 @@ export function StatusTrackingPage() {
           )}
         </Card>
 
-        <Card title="Activity timeline">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {activeRequest.timeline.map((event) => (
-              <div
-                key={event.id}
-                style={{
-                  display: 'flex',
-                  gap: 14,
-                  paddingBottom: 14,
-                  borderBottom: '1px solid var(--border-hairline)',
-                }}
-              >
-                <div
-                  style={{
-                    width: 10,
-                    height: 10,
-                    borderRadius: '50%',
-                    background: 'var(--accent)',
-                    marginTop: 6,
-                    flexShrink: 0,
-                  }}
-                />
-                <div style={{ flex: 1 }}>
+        <div className="two-col-grid">
+          <Card title="Staff comments">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {(activeRequest.comments || []).length === 0 ? (
+                <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-muted)' }}>
+                  No staff comments recorded yet.
+                </p>
+              ) : (
+                activeRequest.comments.map((c) => (
                   <div
+                    key={c._id}
                     style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 8,
-                      flexWrap: 'wrap',
-                      marginBottom: 4,
+                      paddingBottom: 10,
+                      borderBottom: '1px solid var(--border-hairline)',
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span style={{ fontWeight: 600, fontSize: 13 }}>{event.actor}</span>
-                      <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                        {event.actorRole}
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        fontSize: 12,
+                        marginBottom: 4,
+                      }}
+                    >
+                      <strong style={{ color: 'var(--ink-primary)' }}>{c.authorName}</strong>
+                      <span style={{ color: 'var(--ink-muted)' }}>
+                        {new Date(c.createdAt).toLocaleString()}
                       </span>
-                      <StatusBadge status={event.status} />
                     </div>
-                    <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                      {new Date(event.timestamp).toLocaleString()}
-                    </span>
+                    <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-secondary)' }}>
+                      {c.text}
+                    </p>
                   </div>
-                  <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-secondary)' }}>
-                    {event.note}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
+                ))
+              )}
 
-          <form
-            onSubmit={handleAddComment}
-            style={{ marginTop: 18, display: 'flex', gap: 10, alignItems: 'center' }}
-          >
-            <input
-              className="input"
-              placeholder={`Add a comment as ${currentUser?.name || 'Campus User'}...`}
-              value={comment}
-              onChange={(e) => setComment(e.target.value)}
-            />
-            <button type="submit" className="btn btn-primary">
-              <MessageSquarePlus size={15} />
-              Post update
-            </button>
-          </form>
-        </Card>
+              {isStaff && (
+                <form
+                  onSubmit={handleAddComment}
+                  style={{ marginTop: 8, display: 'flex', gap: 8, alignItems: 'center' }}
+                >
+                  <input
+                    className="input"
+                    placeholder="Add staff comment..."
+                    value={comment}
+                    onChange={(e) => setComment(e.target.value)}
+                    required
+                  />
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={postingComment}>
+                    <MessageSquarePlus size={14} />
+                    {postingComment ? 'Posting...' : 'Post'}
+                  </button>
+                </form>
+              )}
+            </div>
+          </Card>
+
+          <Card title="Activity history">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {(activeRequest.activityHistory || []).length === 0 ? (
+                <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-muted)' }}>
+                  No activity recorded yet.
+                </p>
+              ) : (
+                activeRequest.activityHistory.map((event) => (
+                  <div
+                    key={event._id}
+                    style={{
+                      display: 'flex',
+                      gap: 12,
+                      paddingBottom: 12,
+                      borderBottom: '1px solid var(--border-hairline)',
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: 9,
+                        height: 9,
+                        borderRadius: '50%',
+                        background: 'var(--accent)',
+                        marginTop: 6,
+                        flexShrink: 0,
+                      }}
+                    />
+                    <div style={{ flex: 1 }}>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          flexWrap: 'wrap',
+                          marginBottom: 4,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span style={{ fontWeight: 600, fontSize: 13 }}>{event.action}</span>
+                          <StatusBadge status={event.status} />
+                        </div>
+                        <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                          {new Date(event.timestamp).toLocaleString()}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginBottom: 2 }}>
+                        By {event.actorName} ({event.actorRole})
+                      </div>
+                      {event.note && (
+                        <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-secondary)' }}>
+                          {event.note}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </Card>
+        </div>
       </div>
     </div>
   );

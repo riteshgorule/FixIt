@@ -7,7 +7,6 @@ import {
   LogOut,
   Menu,
   PlusCircle,
-  RotateCcw,
   ShieldCheck,
   UserCircle2,
   Wrench,
@@ -20,18 +19,20 @@ const NAV_ITEMS = [
   { to: '/report', label: 'Report an Issue', icon: PlusCircle },
   { to: '/requests', label: 'Request Management', icon: ClipboardList },
   { to: '/tracking', label: 'Status Tracking', icon: GitCommitHorizontal },
-  { to: '/staff', label: 'Staff Dashboard', icon: Wrench },
+  { to: '/staff', label: 'Staff Dashboard', icon: Wrench, staffOnly: true },
   { to: '/statistics', label: 'Dashboard Statistics', icon: BarChart3 },
 ];
 
-export function AppShell({ children }) {
-  const { currentUser, requests, switchDemoRole, logout, resetDemoData } = useFixIt();
+export function AppShell({ authOpen, onOpenAuth, onCloseAuth, children }) {
+  const { currentUser, requests, logout } = useFixIt();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [authOpen, setAuthOpen] = useState(false);
   const location = useLocation();
 
   const isStaff = currentUser?.role === 'staff';
-  const activeCount = requests.filter((r) => r.status !== 'Resolved').length;
+  const activeCount = requests.filter(
+    (r) => r.status !== 'Resolved' && r.status !== 'Rejected'
+  ).length;
+  const visibleNavItems = NAV_ITEMS.filter((item) => !item.staffOnly || isStaff);
   const activeMeta =
     NAV_ITEMS.find((item) => location.pathname.startsWith(item.to)) || NAV_ITEMS[1];
 
@@ -62,7 +63,7 @@ export function AppShell({ children }) {
 
         <nav className="sidebar-nav" aria-label="Primary navigation">
           <div className="nav-section-label">Workspace</div>
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             return (
               <NavLink
@@ -82,45 +83,23 @@ export function AppShell({ children }) {
         </nav>
 
         <div className="sidebar-footer">
-          <div
-            style={{
-              padding: '10px 12px',
-              borderRadius: 'var(--radius-sm)',
-              background: 'var(--bg-canvas)',
-              border: '1px solid var(--border-hairline)',
-              marginBottom: 10,
-            }}
-          >
-            <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginBottom: 6 }}>
-              Demo role view
+          {currentUser ? (
+            <div style={{ fontSize: 12, color: 'var(--ink-secondary)', padding: '4px 8px' }}>
+              <div style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>{currentUser.name}</div>
+              <div style={{ color: 'var(--ink-muted)' }}>
+                {currentUser.department || (isStaff ? 'Maintenance Staff' : 'Campus User')}
+              </div>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-              <button
-                type="button"
-                className={`btn btn-sm ${!isStaff ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={() => switchDemoRole('user')}
-              >
-                User
-              </button>
-              <button
-                type="button"
-                className={`btn btn-sm ${isStaff ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={() => switchDemoRole('staff')}
-              >
-                Staff
-              </button>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            style={{ width: '100%', justifyContent: 'flex-start' }}
-            onClick={resetDemoData}
-          >
-            <RotateCcw size={14} />
-            Reset sample data
-          </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              style={{ width: '100%' }}
+              onClick={onOpenAuth}
+            >
+              Sign in / Register
+            </button>
+          )}
         </div>
       </aside>
 
@@ -172,9 +151,9 @@ export function AppShell({ children }) {
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={() => setAuthOpen(true)}
+                  onClick={onOpenAuth}
                 >
-                  Switch
+                  Account
                 </button>
                 <button
                   type="button"
@@ -189,7 +168,7 @@ export function AppShell({ children }) {
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                onClick={() => setAuthOpen(true)}
+                onClick={onOpenAuth}
               >
                 Sign in / Register
               </button>
@@ -200,7 +179,7 @@ export function AppShell({ children }) {
         <main className="page-content">{children}</main>
       </div>
 
-      <AuthModal isOpen={authOpen} onClose={() => setAuthOpen(false)} />
+      <AuthModal isOpen={authOpen} onClose={onCloseAuth} />
     </div>
   );
 }

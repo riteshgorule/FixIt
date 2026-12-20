@@ -3,41 +3,48 @@ import { X } from 'lucide-react';
 import { useFixIt } from '../context/FixItContext';
 
 export function AuthModal({ isOpen, onClose }) {
-  const { loginWithEmail, registerUser, registeredUsers } = useFixIt();
+  const { login, register } = useFixIt();
   const [mode, setMode] = useState('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [role, setRole] = useState('user');
   const [department, setDepartment] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setSubmitting(true);
 
-    if (mode === 'login') {
-      const res = loginWithEmail(email);
+    try {
+      if (mode === 'login') {
+        const res = await login({ email, password });
+        if (!res.ok) {
+          setError(res.error);
+          return;
+        }
+        onClose();
+        return;
+      }
+
+      if (!name.trim() || !email.trim() || password.length < 6) {
+        setError('Name, valid campus email, and a password of at least 6 characters are required.');
+        return;
+      }
+
+      const res = await register({ name, email, password, role, department });
       if (!res.ok) {
         setError(res.error);
         return;
       }
       onClose();
-      return;
+    } finally {
+      setSubmitting(false);
     }
-
-    if (!name.trim() || !email.trim()) {
-      setError('Name and campus email are required.');
-      return;
-    }
-
-    const res = registerUser({ name, email, role, department });
-    if (!res.ok) {
-      setError(res.error);
-      return;
-    }
-    onClose();
   };
 
   return (
@@ -141,6 +148,22 @@ export function AuthModal({ isOpen, onClose }) {
               />
             </div>
 
+            <div className="form-field">
+              <label className="form-label" htmlFor="auth-password">
+                Password
+              </label>
+              <input
+                id="auth-password"
+                type="password"
+                className="input"
+                placeholder={mode === 'register' ? 'Minimum 6 characters' : 'Enter your password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                minLength={mode === 'register' ? 6 : 1}
+                required
+              />
+            </div>
+
             {error && (
               <div
                 style={{
@@ -155,43 +178,16 @@ export function AuthModal({ isOpen, onClose }) {
               </div>
             )}
 
-            <button type="submit" className="btn btn-primary" style={{ marginTop: 4 }}>
-              {mode === 'login' ? 'Sign in' : 'Create account'}
+            <button type="submit" className="btn btn-primary" disabled={submitting} style={{ marginTop: 4 }}>
+              {submitting
+                ? mode === 'login'
+                  ? 'Signing in...'
+                  : 'Creating account...'
+                : mode === 'login'
+                ? 'Sign in'
+                : 'Create account'}
             </button>
           </form>
-
-          {mode === 'login' && (
-            <div
-              style={{
-                marginTop: 20,
-                paddingTop: 16,
-                borderTop: '1px solid var(--border-hairline)',
-              }}
-            >
-              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-secondary)', marginBottom: 8 }}>
-                Quick demo accounts
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {registeredUsers.slice(0, 3).map((u) => (
-                  <button
-                    key={u.id}
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    style={{ justifyContent: 'space-between' }}
-                    onClick={() => {
-                      loginWithEmail(u.email);
-                      onClose();
-                    }}
-                  >
-                    <span>
-                      {u.name} · <span style={{ color: 'var(--ink-secondary)' }}>{u.role === 'staff' ? 'Staff' : 'User'}</span>
-                    </span>
-                    <span className="mono-id">{u.email}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
       </div>
     </div>

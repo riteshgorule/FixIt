@@ -2,6 +2,8 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const authRoutes = require('./routes/authRoutes');
+const requestRoutes = require('./routes/requestRoutes');
+const statsRoutes = require('./routes/statsRoutes');
 
 const app = express();
 
@@ -19,6 +21,8 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.use('/api/auth', authRoutes);
+app.use('/api/requests', requestRoutes);
+app.use('/api/stats', statsRoutes);
 
 app.use((_req, res) => {
   res.status(404).json({ message: 'Route not found' });

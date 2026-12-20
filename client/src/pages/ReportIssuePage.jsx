@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { CheckCircle2, MapPin, Send } from 'lucide-react';
 import { CATEGORIES, PRIORITIES } from '../data/mockData';
 import { useFixIt } from '../context/FixItContext';
+import { getErrorMessage } from '../services/api';
 import { Card } from '../components/ui/Card';
 
 export function ReportIssuePage() {
@@ -13,25 +14,35 @@ export function ReportIssuePage() {
   const [priority, setPriority] = useState('Medium');
   const [location, setLocation] = useState('');
   const [description, setDescription] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
   const [createdTicket, setCreatedTicket] = useState(null);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (!title.trim() || !description.trim()) return;
 
-    const ticket = submitRequest({
-      title,
-      description,
-      category,
-      priority,
-      location,
-    });
+    setError('');
+    setSubmitting(true);
+    try {
+      const ticket = await submitRequest({
+        title,
+        description,
+        category,
+        priority,
+        location,
+      });
 
-    setCreatedTicket(ticket);
-    setTitle('');
-    setLocation('');
-    setDescription('');
-    setPriority('Medium');
+      setCreatedTicket(ticket);
+      setTitle('');
+      setLocation('');
+      setDescription('');
+      setPriority('Medium');
+    } catch (err) {
+      setError(getErrorMessage(err, 'Unable to submit maintenance request.'));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -64,7 +75,7 @@ export function ReportIssuePage() {
             <CheckCircle2 size={18} style={{ color: 'var(--accent)' }} />
             <div>
               <div style={{ fontWeight: 600, fontSize: 14 }}>
-                Request <span className="mono-id">{createdTicket.id}</span> submitted
+                Request <span className="mono-id">{createdTicket.ticketId}</span> submitted
               </div>
               <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
                 {createdTicket.title}
@@ -75,7 +86,7 @@ export function ReportIssuePage() {
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              onClick={() => navigate(`/tracking/${createdTicket.id}`)}
+              onClick={() => navigate(`/tracking/${createdTicket._id}`)}
             >
               Track status
             </button>
@@ -183,14 +194,29 @@ export function ReportIssuePage() {
                 required
               />
               <span className="form-hint">
-                Reporting as {currentUser ? currentUser.name : 'Campus Guest'}
+                Reporting as {currentUser?.name || 'Campus User'}
               </span>
             </div>
 
+            {error && (
+              <div
+                className="form-field full"
+                style={{
+                  padding: '9px 12px',
+                  borderRadius: 'var(--radius-sm)',
+                  background: 'var(--priority-urgent-bg)',
+                  color: 'var(--priority-urgent-ink)',
+                  fontSize: 13,
+                }}
+              >
+                {error}
+              </div>
+            )}
+
             <div className="form-field full" style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
-              <button type="submit" className="btn btn-primary">
+              <button type="submit" className="btn btn-primary" disabled={submitting}>
                 <Send size={15} />
-                Submit request
+                {submitting ? 'Submitting...' : 'Submit request'}
               </button>
             </div>
           </form>

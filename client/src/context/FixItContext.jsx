@@ -1,252 +1,200 @@
-import { createContext, useContext, useEffect, useState } from 'react';
-import { DEMO_USERS, INITIAL_REQUESTS, STAFF_MEMBERS } from '../data/mockData';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { TOKEN_STORAGE_KEY, getErrorMessage } from '../services/api';
+import {
+  fetchCurrentUser,
+  fetchStaffUsers,
+  loginRequest,
+  registerRequest,
+} from '../services/authService';
+import {
+  addMaintenanceComment,
+  assignMaintenanceRequest,
+  createMaintenanceRequest,
+  fetchRequestById,
+  fetchRequests,
+  saveMaintenanceResolution,
+  updateMaintenanceStatus,
+} from '../services/requestService';
 
 const FixItContext = createContext(null);
 
-const STORAGE_KEYS = {
-  REQUESTS: 'fixit_requests_v1',
-  USER: 'fixit_current_user_v1',
-  REGISTERED_USERS: 'fixit_registered_users_v1',
-};
-
-function readStorage(key, fallback) {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
 export function FixItProvider({ children }) {
-  const [requests, setRequests] = useState(() =>
-    readStorage(STORAGE_KEYS.REQUESTS, INITIAL_REQUESTS)
+  const [currentUser, setCurrentUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(() =>
+    Boolean(localStorage.getItem(TOKEN_STORAGE_KEY))
   );
-  const [registeredUsers, setRegisteredUsers] = useState(() =>
-    readStorage(STORAGE_KEYS.REGISTERED_USERS, DEMO_USERS)
-  );
-  const [currentUser, setCurrentUser] = useState(() =>
-    readStorage(STORAGE_KEYS.USER, DEMO_USERS[0])
-  );
+  const [requests, setRequests] = useState([]);
+  const [requestsLoading, setRequestsLoading] = useState(false);
+  const [staffMembers, setStaffMembers] = useState([]);
+
+  const clearSession = useCallback(() => {
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+    setCurrentUser(null);
+    setRequests([]);
+    setStaffMembers([]);
+  }, []);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.REQUESTS, JSON.stringify(requests));
-  }, [requests]);
+    const handleUnauthorized = () => clearSession();
+    window.addEventListener('fixit:unauthorized', handleUnauthorized);
+    return () => window.removeEventListener('fixit:unauthorized', handleUnauthorized);
+  }, [clearSession]);
 
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.REGISTERED_USERS, JSON.stringify(registeredUsers));
-  }, [registeredUsers]);
-
-  useEffect(() => {
-    if (currentUser) {
-      localStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(currentUser));
-    } else {
-      localStorage.removeItem(STORAGE_KEYS.USER);
+  const loadRequests = useCallback(async (params = {}) => {
+    setRequestsLoading(true);
+    try {
+      const list = await fetchRequests(params);
+      setRequests(list);
+      return list;
+    } finally {
+      setRequestsLoading(false);
     }
-  }, [currentUser]);
+  }, []);
 
-  const submitRequest = ({ title, description, category, priority, location }) => {
-    const now = new Date().toISOString();
-    const nextNumber = 1043 + requests.length;
-    const newRequest = {
-      id: `FX-${nextNumber}`,
-      title: title.trim(),
-      description: description.trim(),
-      category,
-      priority,
-      status: 'Pending',
-      location: location.trim() || 'Main Campus',
-      reporterId: currentUser?.id || 'guest',
-      reporterName: currentUser?.name || 'Campus User',
-      reporterRole: currentUser?.role === 'staff' ? 'Staff' : 'User',
-      assignedTo: '',
-      resolutionNotes: '',
-      createdAt: now,
-      updatedAt: now,
-      timeline: [
-        {
-          id: `ev-${Date.now()}`,
-          status: 'Pending',
-          actor: currentUser?.name || 'Campus User',
-          actorRole: currentUser?.role === 'staff' ? 'Staff' : 'User',
-          note: `Request submitted (${priority} priority · ${category}).`,
-          timestamp: now,
-        },
-      ],
+  useEffect(() => {
+    const token = localStorage.getItem(TOKEN_STORAGE_KEY);
+    if (!token) return;
+
+    let active = true;
+    (async () => {
+      try {
+        const user = await fetchCurrentUser();
+        if (!active) return;
+        setCurrentUser(user);
+        const tasks = [loadRequests()];
+        if (user?.role === 'staff') {
+          tasks.push(
+            fetchStaffUsers()
+              .then((users) => {
+                if (active) setStaffMembers(users);
+              })
+              .catch(() => {
+                if (active) setStaffMembers([]);
+              })
+          );
+        }
+        await Promise.all(tasks);
+      } catch {
+        if (active) clearSession();
+      } finally {
+        if (active) setAuthLoading(false);
+      }
+    })();
+
+    return () => {
+      active = false;
     };
-    setRequests((prev) => [newRequest, ...prev]);
-    return newRequest;
-  };
+  }, [clearSession, loadRequests]);
 
-  const assignRequest = (requestId, staffId) => {
-    const staffMember = STAFF_MEMBERS.find((s) => s.id === staffId);
-    const now = new Date().toISOString();
-    setRequests((prev) =>
-      prev.map((req) => {
-        if (req.id !== requestId) return req;
-        const nextStatus = req.status === 'Pending' && staffId ? 'Assigned' : req.status;
-        return {
-          ...req,
-          assignedTo: staffId,
-          status: nextStatus,
-          updatedAt: now,
-          timeline: [
-            ...req.timeline,
-            {
-              id: `ev-${Date.now()}`,
-              status: nextStatus,
-              actor: currentUser?.name || 'Staff',
-              actorRole: 'Staff',
-              note: staffMember
-                ? `Assigned to ${staffMember.name} (${staffMember.role}).`
-                : 'Assignment cleared.',
-              timestamp: now,
-            },
-          ],
-        };
-      })
-    );
-  };
-
-  const updateStatus = (requestId, newStatus, note = '') => {
-    const now = new Date().toISOString();
-    setRequests((prev) =>
-      prev.map((req) => {
-        if (req.id !== requestId) return req;
-        const eventNote =
-          note.trim() || `Status updated from ${req.status} to ${newStatus}.`;
-        return {
-          ...req,
-          status: newStatus,
-          resolutionNotes:
-            newStatus === 'Resolved' && note.trim() ? note.trim() : req.resolutionNotes,
-          updatedAt: now,
-          timeline: [
-            ...req.timeline,
-            {
-              id: `ev-${Date.now()}`,
-              status: newStatus,
-              actor: currentUser?.name || 'Staff',
-              actorRole: currentUser?.role === 'staff' ? 'Staff' : 'User',
-              note: eventNote,
-              timestamp: now,
-            },
-          ],
-        };
-      })
-    );
-  };
-
-  const addComment = (requestId, commentText) => {
-    if (!commentText.trim()) return;
-    const now = new Date().toISOString();
-    setRequests((prev) =>
-      prev.map((req) => {
-        if (req.id !== requestId) return req;
-        return {
-          ...req,
-          updatedAt: now,
-          timeline: [
-            ...req.timeline,
-            {
-              id: `ev-${Date.now()}`,
-              status: req.status,
-              actor: currentUser?.name || 'Campus User',
-              actorRole: currentUser?.role === 'staff' ? 'Staff' : 'User',
-              note: commentText.trim(),
-              timestamp: now,
-            },
-          ],
-        };
-      })
-    );
-  };
-
-  const saveResolutionNotes = (requestId, notes) => {
-    const now = new Date().toISOString();
-    setRequests((prev) =>
-      prev.map((req) => {
-        if (req.id !== requestId) return req;
-        return {
-          ...req,
-          resolutionNotes: notes.trim(),
-          updatedAt: now,
-          timeline: [
-            ...req.timeline,
-            {
-              id: `ev-${Date.now()}`,
-              status: req.status,
-              actor: currentUser?.name || 'Staff',
-              actorRole: 'Staff',
-              note: `Resolution note recorded: ${notes.trim()}`,
-              timestamp: now,
-            },
-          ],
-        };
-      })
-    );
-  };
-
-  const loginWithEmail = (email) => {
-    const found = registeredUsers.find(
-      (u) => u.email.toLowerCase() === email.trim().toLowerCase()
-    );
-    if (!found) {
-      return { ok: false, error: 'No account found with that email.' };
+  const login = async ({ email, password }) => {
+    try {
+      const { token, user } = await loginRequest({ email, password });
+      localStorage.setItem(TOKEN_STORAGE_KEY, token);
+      setCurrentUser(user);
+      await loadRequests();
+      if (user?.role === 'staff') {
+        fetchStaffUsers().then(setStaffMembers).catch(() => setStaffMembers([]));
+      } else {
+        setStaffMembers([]);
+      }
+      return { ok: true, user };
+    } catch (error) {
+      return { ok: false, error: getErrorMessage(error, 'Invalid email or password') };
     }
-    setCurrentUser(found);
-    return { ok: true, user: found };
   };
 
-  const registerUser = ({ name, email, role, department }) => {
-    const exists = registeredUsers.some(
-      (u) => u.email.toLowerCase() === email.trim().toLowerCase()
-    );
-    if (exists) {
-      return { ok: false, error: 'An account with this email already exists.' };
+  const register = async ({ name, email, password, role, department }) => {
+    try {
+      const { token, user } = await registerRequest({
+        name,
+        email,
+        password,
+        role,
+        department,
+      });
+      localStorage.setItem(TOKEN_STORAGE_KEY, token);
+      setCurrentUser(user);
+      await loadRequests();
+      if (user?.role === 'staff') {
+        fetchStaffUsers().then(setStaffMembers).catch(() => setStaffMembers([]));
+      } else {
+        setStaffMembers([]);
+      }
+      return { ok: true, user };
+    } catch (error) {
+      return { ok: false, error: getErrorMessage(error, 'Registration failed') };
     }
-    const newUser = {
-      id: `user-${Date.now()}`,
-      name: name.trim(),
-      email: email.trim().toLowerCase(),
-      role,
-      department: department.trim() || (role === 'staff' ? 'Maintenance Staff' : 'Campus User'),
-    };
-    setRegisteredUsers((prev) => [...prev, newUser]);
-    setCurrentUser(newUser);
-    return { ok: true, user: newUser };
   };
 
-  const switchDemoRole = (role) => {
-    const match = registeredUsers.find((u) => u.role === role);
-    if (match) setCurrentUser(match);
+  const logout = () => {
+    clearSession();
   };
 
-  const logout = () => setCurrentUser(null);
+  const upsertRequestInState = useCallback((updated) => {
+    setRequests((prev) => {
+      const exists = prev.some((r) => r._id === updated._id);
+      if (!exists) return [updated, ...prev];
+      return prev.map((r) => (r._id === updated._id ? updated : r));
+    });
+  }, []);
 
-  const resetDemoData = () => {
-    setRequests(INITIAL_REQUESTS);
-    setRegisteredUsers(DEMO_USERS);
-    setCurrentUser(DEMO_USERS[0]);
+  const submitRequest = async (payload) => {
+    const created = await createMaintenanceRequest(payload);
+    setRequests((prev) => [created, ...prev]);
+    return created;
+  };
+
+  const getRequestDetails = useCallback(
+    async (id) => {
+      const detail = await fetchRequestById(id);
+      upsertRequestInState(detail);
+      return detail;
+    },
+    [upsertRequestInState]
+  );
+
+  const assignRequest = async (requestId, staffId) => {
+    const updated = await assignMaintenanceRequest(requestId, staffId);
+    upsertRequestInState(updated);
+    return updated;
+  };
+
+  const updateStatus = async (requestId, newStatus, note = '') => {
+    const updated = await updateMaintenanceStatus(requestId, newStatus, note);
+    upsertRequestInState(updated);
+    return updated;
+  };
+
+  const addComment = async (requestId, commentText) => {
+    const updated = await addMaintenanceComment(requestId, commentText);
+    upsertRequestInState(updated);
+    return updated;
+  };
+
+  const saveResolutionNotes = async (requestId, notes) => {
+    const updated = await saveMaintenanceResolution(requestId, notes);
+    upsertRequestInState(updated);
+    return updated;
   };
 
   return (
     <FixItContext.Provider
       value={{
-        requests,
-        staffMembers: STAFF_MEMBERS,
         currentUser,
-        registeredUsers,
+        authLoading,
+        requests,
+        requestsLoading,
+        staffMembers,
+        login,
+        register,
+        logout,
+        loadRequests,
         submitRequest,
+        getRequestDetails,
         assignRequest,
         updateStatus,
         addComment,
         saveResolutionNotes,
-        loginWithEmail,
-        registerUser,
-        switchDemoRole,
-        logout,
-        resetDemoData,
       }}
     >
       {children}

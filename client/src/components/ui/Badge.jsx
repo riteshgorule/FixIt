@@ -16,6 +16,10 @@ export function StatusBadge({ status }) {
       background: 'var(--status-resolved-bg)',
       color: 'var(--status-resolved-ink)',
     },
+    Rejected: {
+      background: 'var(--status-rejected-bg)',
+      color: 'var(--status-rejected-ink)',
+    },
   };
 
   const active = styles[status] || styles.Pending;
