@@ -79,8 +79,8 @@ The main objective of FixIt is to simplify campus maintenance management, improv
 - Visual Studio Code
 - Code0 VS Code Extension
 - Git and GitHub
-- Postman (if used)
-- Jest and Supertest (if used)
+- Postman
+- Jest and Supertest
 
 ## 4. Application Architecture
 
@@ -209,8 +209,6 @@ The frontend should start on the Vite development URL, usually:
 `http://localhost:5173`
 
 Open the frontend URL in your browser to use FixIt.
-
-> Adjust the directory names, scripts, ports, and URLs to match your actual project configuration.
 
 ## 7. Screenshots and Demonstration
 
